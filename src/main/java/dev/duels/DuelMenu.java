@@ -50,9 +50,14 @@ public final class DuelMenu implements Listener {
                 Component.text("Duel Menu", NamedTextColor.DARK_GREEN));
         holder.inventory = inventory;
 
-        // 7 green glass panes in the top-middle (slots 1-7), renamed with /duelnames
+        // 7 glass panes (slots 1-7), renamed with /duelnames.
+        // Pane N = arena N: green when free, red while two players are dueling there.
+        DuelManager manager = plugin.getDuelManager();
         for (int i = 1; i <= 7; i++) {
-            ItemStack pane = new ItemStack(Material.LIME_STAINED_GLASS_PANE);
+            Material material = manager.isArenaBusy(i)
+                    ? Material.RED_STAINED_GLASS_PANE
+                    : Material.LIME_STAINED_GLASS_PANE;
+            ItemStack pane = new ItemStack(material);
             ItemMeta meta = pane.getItemMeta();
             meta.displayName(LegacyComponentSerializer.legacyAmpersand()
                     .deserialize(plugin.getGlassName(i))
