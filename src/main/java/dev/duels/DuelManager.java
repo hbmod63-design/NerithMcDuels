@@ -66,6 +66,11 @@ public final class DuelManager {
         return arena != null && arena.state != Arena.State.FREE;
     }
 
+    public boolean isArenaBusy(int id) {
+        Arena arena = arenas.get(id);
+        return arena != null && arena.state == Arena.State.BUSY;
+    }
+
     public Set<Integer> getArenaIds() {
         return new LinkedHashSet<>(arenas.keySet());
     }
@@ -202,6 +207,8 @@ public final class DuelManager {
                 .append(Component.space())
                 .append(Component.text("[DENY]", NamedTextColor.RED, TextDecoration.BOLD)
                         .clickEvent(ClickEvent.runCommand("/duel deny"))));
+        to.sendMessage(Component.text("Or type /duel accept or /duel deny (expires in "
+                + (timeout / 1000L) + " seconds).", NamedTextColor.GRAY));
     }
 
     public void accept(Player target) {
