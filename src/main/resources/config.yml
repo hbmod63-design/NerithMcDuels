@@ -1,0 +1,15 @@
+# Name of the WorldGuard region where /duel works.
+spawn-region: spawn
+
+# Duel length used by /duel queue.
+queue-duration-minutes: 10
+
+# Seconds a duel request stays valid.
+request-timeout-seconds: 30
+
+# true  = a player who dies in a duel keeps items/XP (no drops).
+# false = normal death drops (affected by /itemdrop).
+keep-items-on-duel-death: true
+
+# Death-drop scatter. 5 = vanilla, 1 = very low, 0 = no scatter, 10 = double.
+item-drop-level: 1.0
