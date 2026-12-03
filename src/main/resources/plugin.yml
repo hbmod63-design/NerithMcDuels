@@ -1,0 +1,34 @@
+name: Duels
+version: 1.0.0
+main: dev.duels.DuelsPlugin
+api-version: '1.21'
+softdepend: [WorldGuard]
+description: Region-based duels without lobby rooms.
+
+commands:
+  duel:
+    description: Challenge a player, join the queue, or offer a draw.
+    usage: /duel <player|queue|leave|draw|accept|deny>
+    permission: duels.use
+  duelnames:
+    description: Rename one of the 7 glass panes in the duel menu.
+    usage: /duelnames <1-7> <name>
+    permission: duels.admin
+  duelback:
+    description: Set the location players return to after a duel.
+    usage: /duelback
+    permission: duels.admin
+  duelset:
+    description: Set an arena spawn point (run twice per arena).
+    usage: /duelset <arena>
+    permission: duels.admin
+  itemdrop:
+    description: Set how strongly death drops scatter.
+    usage: /itemdrop <level>
+    permission: duels.admin
+
+permissions:
+  duels.use:
+    default: true
+  duels.admin:
+    default: op
