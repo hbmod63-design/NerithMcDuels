@@ -32,7 +32,11 @@ public final class DuelsPlugin extends JavaPlugin {
             getCommand(name).setTabCompleter(admin);
         }
 
+        DuelMenuEditor menuEditor = new DuelMenuEditor(this);
+        getCommand("duelsgui").setExecutor(menuEditor);
+
         getServer().getPluginManager().registerEvents(new DuelMenu(this), this);
+        getServer().getPluginManager().registerEvents(menuEditor, this);
         getServer().getPluginManager().registerEvents(new DuelListener(this), this);
         getServer().getPluginManager().registerEvents(new DropListener(this), this);
     }
