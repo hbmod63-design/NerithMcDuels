@@ -116,6 +116,10 @@ public final class DuelManager {
         return duels.containsKey(id) || waiting.containsKey(id);
     }
 
+    public boolean isQueued(UUID id) {
+        return waiting.containsKey(id);
+    }
+
     public void markRespawnBack(UUID id) {
         respawnBack.add(id);
     }
@@ -158,8 +162,8 @@ public final class DuelManager {
     }
 
     private void giveRegen(Player player) {
-        // High amplifier = heals every tick, so hearts fill up within ~1 second.
-        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 20, 10, false, false, false));
+        // Amplifier 255 (max) for 1 second (20 ticks) = instant full heal.
+        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 20, 255, false, false, false));
     }
 
     // ------------------------------------------------------------------ challenges
@@ -279,12 +283,10 @@ public final class DuelManager {
             Msg.error(player, "All arenas are busy right now.");
             return;
         }
+        // The player stays at spawn until an opponent joins the queue.
         arena.state = Arena.State.WAITING;
         arena.waiting = player.getUniqueId();
         waiting.put(player.getUniqueId(), arena);
-
-        Location spot = ThreadLocalRandom.current().nextBoolean() ? arena.a : arena.b;
-        player.teleport(spot.clone());
         Msg.info(player, "You joined the queue. Waiting for an opponent... (/duel leave to cancel)");
     }
 
@@ -402,4 +404,4 @@ public final class DuelManager {
             }
         }
     }
-}
+    }
