@@ -20,9 +20,11 @@ import java.util.UUID;
 
 public final class DuelMenu implements Listener {
 
-    private static final int SLOT_5 = 11;
-    private static final int SLOT_10 = 13;
-    private static final int SLOT_15 = 15;
+    static final int MENU_SIZE = 27;
+    static final int EDITABLE_SIZE = 18; // slots 0-17 can be customised with /duelsGui
+    static final int SLOT_5 = 11;
+    static final int SLOT_10 = 13;
+    static final int SLOT_15 = 15;
 
     private static final class Holder implements InventoryHolder {
         private final UUID target;
@@ -46,31 +48,69 @@ public final class DuelMenu implements Listener {
 
     public static void open(DuelsPlugin plugin, Player player, Player target) {
         Holder holder = new Holder(target.getUniqueId());
-        Inventory inventory = Bukkit.createInventory(holder, 27,
+        Inventory inventory = Bukkit.createInventory(holder, MENU_SIZE,
                 Component.text("Duel Menu", NamedTextColor.DARK_GREEN));
         holder.inventory = inventory;
-
-        // 7 glass panes (slots 1-7), renamed with /duelnames.
-        // Pane N = arena N: green when free, red while two players are dueling there.
-        DuelManager manager = plugin.getDuelManager();
-        for (int i = 1; i <= 7; i++) {
-            Material material = manager.isArenaBusy(i)
-                    ? Material.RED_STAINED_GLASS_PANE
-                    : Material.LIME_STAINED_GLASS_PANE;
-            ItemStack pane = new ItemStack(material);
-            ItemMeta meta = pane.getItemMeta();
-            meta.displayName(LegacyComponentSerializer.legacyAmpersand()
-                    .deserialize(plugin.getGlassName(i))
-                    .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
-            pane.setItemMeta(meta);
-            inventory.setItem(i, pane);
-        }
-
-        inventory.setItem(SLOT_5, timeItem(5));
-        inventory.setItem(SLOT_10, timeItem(10));
-        inventory.setItem(SLOT_15, timeItem(15));
-
+        fill(plugin, inventory);
         player.openInventory(inventory);
+    }
+
+    /** Fills slots 0-17 from the saved layout (red/green panes follow the arena state). */
+    public static void fill(DuelsPlugin plugin, Inventory inventory) {
+        DuelManager manager = plugin.getDuelManager();
+        for (int slot = 0; slot < EDITABLE_SIZE; slot++) {
+            inventory.setItem(slot, menuItem(plugin, slot, manager.isArenaBusy(slot)));
+        }
+    }
+
+    /** The item for a slot: saved item, default if never saved, or null if the slot was left empty. */
+    public static ItemStack menuItem(DuelsPlugin plugin, int slot, boolean busy) {
+        ItemStack item = savedItem(plugin, slot);
+        if (item == null) {
+            return null;
+        }
+        if (slot >= 1 && slot <= 7 && isPane(item)) {
+            item.setType(busy ? Material.RED_STAINED_GLASS_PANE : Material.LIME_STAINED_GLASS_PANE);
+            ItemMeta meta = item.getItemMeta();
+            if (meta != null && !meta.hasDisplayName()) {
+                meta.displayName(LegacyComponentSerializer.legacyAmpersand()
+                        .deserialize(plugin.getGlassName(slot))
+                        .decorationIfAbsent(TextDecoration.ITALIC, TextDecoration.State.FALSE));
+                item.setItemMeta(meta);
+            }
+        }
+        return item;
+    }
+
+    static boolean isPane(ItemStack item) {
+        return item.getType().name().endsWith("_STAINED_GLASS_PANE");
+    }
+
+    private static ItemStack savedItem(DuelsPlugin plugin, int slot) {
+        Object raw = plugin.getConfig().get("duel-menu." + slot);
+        if (raw == null) {
+            return defaultItem(slot);
+        }
+        if (raw instanceof ItemStack stack) {
+            return stack.clone();
+        }
+        return null; // "none" = the slot was left empty when saved
+    }
+
+    private static ItemStack defaultItem(int slot) {
+        if (slot >= 1 && slot <= 7) {
+            return new ItemStack(Material.LIME_STAINED_GLASS_PANE);
+        }
+        if (slot == SLOT_5) {
+            return timeItem(5);
+        }
+        if (slot == SLOT_10) {
+            return timeItem(10);
+        }
+        if (slot == SLOT_15) {
+            return timeItem(15);
+        }
+        return null;
     }
 
     private static ItemStack timeItem(int minutes) {
