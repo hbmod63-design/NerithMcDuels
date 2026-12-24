@@ -14,17 +14,21 @@ commands:
     description: Rename one of the 7 glass panes in the duel menu.
     usage: /duelnames <1-7> <name>
     permission: duels.admin
-  duelsgui:
-    description: Edit the items of the duel menu (Save applies to everyone).
-    usage: /duelsgui
-    permission: duels.admin
   duelback:
     description: Set the location players return to after a duel.
     usage: /duelback
     permission: duels.admin
   duelset:
-    description: Set an arena spawn point (run twice per arena).
-    usage: /duelset <arena>
+    description: Set an arena spawn point (run twice per arena) and optionally its name.
+    usage: /duelset <number> [name]
+    permission: duels.admin
+  duelitemset:
+    description: Open the arena menu, or set an arena icon to the item in your hand.
+    usage: /duelitemset [arena]
+    permission: duels.admin
+  duelrem:
+    description: Delete an arena.
+    usage: /duelrem <arena name or number>
     permission: duels.admin
   itemdrop:
     description: Set how strongly death drops scatter.
