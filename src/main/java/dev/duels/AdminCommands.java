@@ -1,5 +1,6 @@
 package dev.duels;
 
+import org.bukkit.Material;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -7,6 +8,7 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -24,6 +26,8 @@ public final class AdminCommands implements CommandExecutor, TabCompleter {
             case "duelnames" -> duelNames(sender, args);
             case "duelback" -> duelBack(sender);
             case "duelset" -> duelSet(sender, args);
+            case "duelitemset" -> duelItemSet(sender, args);
+            case "duelrem" -> duelRem(sender, args);
             case "itemdrop" -> itemDrop(sender, args);
             default -> {
             }
@@ -47,7 +51,7 @@ public final class AdminCommands implements CommandExecutor, TabCompleter {
             Msg.error(sender, "The slot must be a number from 1 to 7.");
             return;
         }
-        String name = String.join(" ", java.util.Arrays.copyOfRange(args, 1, args.length));
+        String name = String.join(" ", Arrays.copyOfRange(args, 1, args.length));
         plugin.getConfig().set("glass-names." + slot, name);
         plugin.saveConfig();
         Msg.ok(sender, "Glass pane " + slot + " renamed.");
@@ -68,8 +72,8 @@ public final class AdminCommands implements CommandExecutor, TabCompleter {
             Msg.error(sender, "Only players can use this command.");
             return;
         }
-        if (args.length != 1) {
-            Msg.info(player, "Usage: /duelset <arena number>  (run it twice: left side, then right side)");
+        if (args.length < 1) {
+            Msg.info(player, "Usage: /duelset <arena number> [name]  (run it twice: left side, then right side)");
             return;
         }
         int id;
@@ -83,12 +87,73 @@ public final class AdminCommands implements CommandExecutor, TabCompleter {
             Msg.error(player, "The arena must be 1 or higher.");
             return;
         }
-        if (plugin.getDuelManager().isArenaInUse(id)) {
+        DuelManager manager = plugin.getDuelManager();
+        if (manager.isArenaInUse(id)) {
             Msg.error(player, "Arena " + id + " is currently in use.");
             return;
         }
-        String point = plugin.getDuelManager().setPoint(id, player.getLocation());
-        Msg.ok(player, "Arena " + id + ": point " + point + " saved.");
+
+        String name = null;
+        if (args.length > 1) {
+            name = String.join(" ", Arrays.copyOfRange(args, 1, args.length)).trim();
+            if (name.matches("\\d+")) {
+                Msg.error(player, "The arena name cannot be only a number.");
+                return;
+            }
+            Arena existing = manager.findArena(name);
+            if (existing != null && existing.id != id) {
+                Msg.error(player, "Another arena already uses that name.");
+                return;
+            }
+        }
+
+        String point = manager.setPoint(id, player.getLocation(), name);
+        Arena arena = manager.getArena(id);
+        Msg.ok(player, "Arena " + id + " (" + arena.plainName() + "): point " + point + " saved.");
+    }
+
+    private void duelItemSet(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player player)) {
+            Msg.error(sender, "Only players can use this command.");
+            return;
+        }
+        if (args.length == 0) {
+            ArenaMenu.open(plugin, player);
+            return;
+        }
+        DuelManager manager = plugin.getDuelManager();
+        Arena arena = manager.findArena(String.join(" ", args));
+        if (arena == null) {
+            Msg.error(player, "Arena not found.");
+            return;
+        }
+        Material type = player.getInventory().getItemInMainHand().getType();
+        if (type.isAir() || !type.isItem()) {
+            Msg.error(player, "Hold the block or item you want to use as the arena icon.");
+            return;
+        }
+        manager.setIcon(arena.id, type);
+        Msg.ok(player, "Icon of " + arena.plainName() + " set to " + type.name() + ".");
+    }
+
+    private void duelRem(CommandSender sender, String[] args) {
+        if (args.length < 1) {
+            Msg.info(sender, "Usage: /duelrem <arena name or number>");
+            return;
+        }
+        DuelManager manager = plugin.getDuelManager();
+        Arena arena = manager.findArena(String.join(" ", args));
+        if (arena == null) {
+            Msg.error(sender, "Arena not found.");
+            return;
+        }
+        if (manager.isArenaInUse(arena.id)) {
+            Msg.error(sender, "Arena " + arena.id + " is currently in use.");
+            return;
+        }
+        String label = arena.plainName();
+        manager.removeArena(arena.id);
+        Msg.ok(sender, "Arena " + arena.id + " (" + label + ") was deleted.");
     }
 
     private void itemDrop(CommandSender sender, String[] args) {
@@ -114,16 +179,28 @@ public final class AdminCommands implements CommandExecutor, TabCompleter {
         List<String> result = new ArrayList<>();
         String name = command.getName().toLowerCase(Locale.ROOT);
         if (args.length == 1) {
-            if (name.equals("duelnames")) {
-                for (int i = 1; i <= 7; i++) {
-                    result.add(String.valueOf(i));
+            switch (name) {
+                case "duelnames" -> {
+                    for (int i = 1; i <= 7; i++) {
+                        result.add(String.valueOf(i));
+                    }
                 }
-            } else if (name.equals("duelset")) {
-                for (int id : plugin.getDuelManager().getArenaIds()) {
-                    result.add(String.valueOf(id));
+                case "duelset" -> {
+                    for (int id : plugin.getDuelManager().getArenaIds()) {
+                        result.add(String.valueOf(id));
+                    }
                 }
-            } else if (name.equals("itemdrop")) {
-                result.addAll(List.of("0", "1", "2", "3", "5", "8", "10"));
+                case "duelitemset", "duelrem" -> {
+                    for (Arena arena : plugin.getDuelManager().getArenas()) {
+                        result.add(String.valueOf(arena.id));
+                        if (arena.name != null && !arena.name.isBlank()) {
+                            result.add(arena.name);
+                        }
+                    }
+                }
+                case "itemdrop" -> result.addAll(List.of("0", "1", "2", "3", "5", "8", "10"));
+                default -> {
+                }
             }
         }
         return result;
