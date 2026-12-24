@@ -8,8 +8,15 @@ queue-duration-minutes: 10
 request-timeout-seconds: 30
 
 # true  = a player who dies in a duel keeps items/XP (no drops).
-# false = normal death drops (affected by /itemdrop).
-keep-items-on-duel-death: true
+# false = normal death drops, so the winner can collect the loot.
+keep-items-on-duel-death: false
+
+# Seconds the winner stays in the arena to collect the loot after a kill.
+loot-collect-seconds: 10
+
+# How many blocks beyond the two spawn points still count as "inside the arena".
+# Leaving this area during a duel kills the player.
+arena-boundary-margin: 30.0
 
 # Death-drop scatter. 5 = vanilla, 1 = very low, 0 = no scatter, 10 = double.
 item-drop-level: 1.0
