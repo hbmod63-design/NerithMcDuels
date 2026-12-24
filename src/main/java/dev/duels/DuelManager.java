@@ -6,10 +6,12 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,6 +29,10 @@ public final class DuelManager {
     private record Request(UUID from, int minutes, long expiresAt) {
     }
 
+    /** A winner who is still collecting loot before being teleported back. */
+    private record Pending(UUID winner, BukkitTask task, Runnable action) {
+    }
+
     private final DuelsPlugin plugin;
     private final Map<Integer, Arena> arenas = new TreeMap<>();
     private final Map<Integer, Integer> nextPoint = new HashMap<>(); // 0 = point A, 1 = point B
@@ -34,6 +40,8 @@ public final class DuelManager {
     private final Map<UUID, Arena> waiting = new HashMap<>();
     private final Map<UUID, Request> requests = new HashMap<>();
     private final Set<UUID> respawnBack = new HashSet<>();
+    private final Set<UUID> collecting = new HashSet<>();
+    private final List<Pending> pending = new ArrayList<>();
 
     public DuelManager(DuelsPlugin plugin) {
         this.plugin = plugin;
@@ -53,6 +61,11 @@ public final class DuelManager {
                 Arena arena = new Arena(id);
                 arena.a = section.getLocation(key + ".a");
                 arena.b = section.getLocation(key + ".b");
+                arena.name = section.getString(key + ".name");
+                Material icon = Material.matchMaterial(section.getString(key + ".icon", "GRASS_BLOCK"));
+                if (icon != null && icon.isItem() && !icon.isAir()) {
+                    arena.icon = icon;
+                }
                 arenas.put(id, arena);
                 nextPoint.put(id, arena.a != null && arena.b == null ? 1 : 0);
             } catch (NumberFormatException ignored) {
@@ -66,17 +79,37 @@ public final class DuelManager {
         return arena != null && arena.state != Arena.State.FREE;
     }
 
-    public boolean isArenaBusy(int id) {
-        Arena arena = arenas.get(id);
-        return arena != null && arena.state == Arena.State.BUSY;
-    }
-
     public Set<Integer> getArenaIds() {
         return new LinkedHashSet<>(arenas.keySet());
     }
 
-    /** Sets point A, then point B, then A again... Returns a description of the point that was set. */
-    public String setPoint(int id, Location location) {
+    public List<Arena> getArenas() {
+        return new ArrayList<>(arenas.values());
+    }
+
+    public Arena getArena(int id) {
+        return arenas.get(id);
+    }
+
+    /** Finds an arena by its name (case-insensitive) or by its number. */
+    public Arena findArena(String input) {
+        for (Arena arena : arenas.values()) {
+            if (arena.name != null && arena.name.equalsIgnoreCase(input)) {
+                return arena;
+            }
+        }
+        try {
+            return arenas.get(Integer.parseInt(input.trim()));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Sets point A, then point B, then A again... Optionally sets the arena name.
+     * Returns a description of the point that was set.
+     */
+    public String setPoint(int id, Location location, String name) {
         Arena arena = arenas.computeIfAbsent(id, Arena::new);
         int index = nextPoint.getOrDefault(id, 0);
         if (index == 0) {
@@ -86,11 +119,34 @@ public final class DuelManager {
         }
         nextPoint.put(id, 1 - index);
 
+        if (name != null && !name.isBlank()) {
+            arena.name = name;
+            plugin.getConfig().set("arenas." + id + ".name", name);
+        }
         plugin.getConfig().set("arenas." + id + ".a", arena.a);
         plugin.getConfig().set("arenas." + id + ".b", arena.b);
+        plugin.getConfig().set("arenas." + id + ".icon", arena.icon.name());
         plugin.saveConfig();
 
         return index == 0 ? "A (left side)" : "B (right side)";
+    }
+
+    public boolean setIcon(int id, Material material) {
+        Arena arena = arenas.get(id);
+        if (arena == null) {
+            return false;
+        }
+        arena.icon = material;
+        plugin.getConfig().set("arenas." + id + ".icon", material.name());
+        plugin.saveConfig();
+        return true;
+    }
+
+    public void removeArena(int id) {
+        arenas.remove(id);
+        nextPoint.remove(id);
+        plugin.getConfig().set("arenas." + id, null);
+        plugin.saveConfig();
     }
 
     private Arena pickFree() {
@@ -113,11 +169,7 @@ public final class DuelManager {
     }
 
     public boolean isBusy(UUID id) {
-        return duels.containsKey(id) || waiting.containsKey(id);
-    }
-
-    public boolean isQueued(UUID id) {
-        return waiting.containsKey(id);
+        return duels.containsKey(id) || waiting.containsKey(id) || collecting.contains(id);
     }
 
     public void markRespawnBack(UUID id) {
@@ -150,6 +202,10 @@ public final class DuelManager {
             Msg.error(player, "You are already in a duel.");
             return false;
         }
+        if (collecting.contains(player.getUniqueId())) {
+            Msg.error(player, "Please wait until you finish collecting your loot.");
+            return false;
+        }
         if (waiting.containsKey(player.getUniqueId())) {
             Msg.error(player, "You are already in the queue. Use /duel leave to cancel.");
             return false;
@@ -162,8 +218,8 @@ public final class DuelManager {
     }
 
     private void giveRegen(Player player) {
-        // Amplifier 255 (max) for 1 second (20 ticks) = instant full heal.
-        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 20, 255, false, false, false));
+        // High amplifier = heals every tick, so hearts fill up within ~1 second.
+        player.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 20, 10, false, false, false));
     }
 
     // ------------------------------------------------------------------ challenges
@@ -211,8 +267,6 @@ public final class DuelManager {
                 .append(Component.space())
                 .append(Component.text("[DENY]", NamedTextColor.RED, TextDecoration.BOLD)
                         .clickEvent(ClickEvent.runCommand("/duel deny"))));
-        to.sendMessage(Component.text("Or type /duel accept or /duel deny (expires in "
-                + (timeout / 1000L) + " seconds).", NamedTextColor.GRAY));
     }
 
     public void accept(Player target) {
@@ -283,10 +337,12 @@ public final class DuelManager {
             Msg.error(player, "All arenas are busy right now.");
             return;
         }
-        // The player stays at spawn until an opponent joins the queue.
         arena.state = Arena.State.WAITING;
         arena.waiting = player.getUniqueId();
         waiting.put(player.getUniqueId(), arena);
+
+        Location spot = ThreadLocalRandom.current().nextBoolean() ? arena.a : arena.b;
+        player.teleport(spot.clone());
         Msg.info(player, "You joined the queue. Waiting for an opponent... (/duel leave to cancel)");
     }
 
@@ -315,13 +371,14 @@ public final class DuelManager {
         arena.state = Arena.State.BUSY;
         arena.waiting = null;
 
-        Duel duel = new Duel(arena, one.getUniqueId(), two.getUniqueId());
-        duels.put(one.getUniqueId(), duel);
-        duels.put(two.getUniqueId(), duel);
-
+        // Teleport first, register the duel after (the arena-leave check must not see these teleports).
         boolean flip = ThreadLocalRandom.current().nextBoolean();
         one.teleport((flip ? arena.a : arena.b).clone());
         two.teleport((flip ? arena.b : arena.a).clone());
+
+        Duel duel = new Duel(arena, one.getUniqueId(), two.getUniqueId());
+        duels.put(one.getUniqueId(), duel);
+        duels.put(two.getUniqueId(), duel);
 
         giveRegen(one);
         giveRegen(two);
@@ -359,8 +416,16 @@ public final class DuelManager {
         }
     }
 
-    /** Ends a duel. winner == null means a draw (drawMessage is shown). */
+    /** Ends a duel immediately. winner == null means a draw (drawMessage is shown). */
     public void end(Duel duel, UUID winner, String drawMessage) {
+        end(duel, winner, drawMessage, false);
+    }
+
+    /**
+     * Ends a duel. When delayedWinner is true and there is a winner, the winner stays in the
+     * arena for loot-collect-seconds before being teleported back, and the arena stays busy.
+     */
+    public void end(Duel duel, UUID winner, String drawMessage, boolean delayedWinner) {
         if (duel.ended) {
             return;
         }
@@ -370,8 +435,13 @@ public final class DuelManager {
         }
         duels.remove(duel.p1);
         duels.remove(duel.p2);
-        duel.arena.state = Arena.State.FREE;
-        duel.arena.waiting = null;
+
+        boolean collect = delayedWinner && winner != null;
+        int seconds = Math.max(1, plugin.getConfig().getInt("loot-collect-seconds", 10));
+        if (!collect) {
+            duel.arena.state = Arena.State.FREE;
+            duel.arena.waiting = null;
+        }
 
         for (UUID id : new UUID[]{duel.p1, duel.p2}) {
             Player player = Bukkit.getPlayer(id);
@@ -382,8 +452,15 @@ public final class DuelManager {
                 Msg.info(player, drawMessage);
             } else if (id.equals(winner)) {
                 Msg.ok(player, "You won the duel!");
+                if (collect) {
+                    Msg.info(player, "You have " + seconds + " seconds to collect the loot.");
+                }
             } else {
                 Msg.error(player, "You lost the duel.");
+            }
+
+            if (collect && id.equals(winner)) {
+                continue; // the winner is teleported after the loot timer
             }
             if (respawnBack.contains(id) || player.isDead()) {
                 respawnBack.add(id);
@@ -391,9 +468,43 @@ public final class DuelManager {
                 teleportBack(player);
             }
         }
+
+        if (collect) {
+            startCollecting(duel.arena, winner, seconds);
+        }
+    }
+
+    private void startCollecting(Arena arena, UUID winner, int seconds) {
+        collecting.add(winner);
+        Runnable finish = () -> {
+            pending.removeIf(p -> p.winner().equals(winner));
+            collecting.remove(winner);
+            arena.state = Arena.State.FREE;
+            arena.waiting = null;
+            Player player = Bukkit.getPlayer(winner);
+            if (player != null && player.isOnline() && !player.isDead() && !duels.containsKey(winner)) {
+                teleportBack(player);
+            }
+        };
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, finish, seconds * 20L);
+        pending.add(new Pending(winner, task, finish));
+    }
+
+    /** Immediately finishes the loot timer of a winner (e.g. when they disconnect). */
+    public void finishCollecting(UUID id) {
+        for (Pending p : new ArrayList<>(pending)) {
+            if (p.winner().equals(id)) {
+                p.task().cancel();
+                p.action().run();
+            }
+        }
     }
 
     public void shutdown() {
+        for (Pending p : new ArrayList<>(pending)) {
+            p.task().cancel();
+            p.action().run();
+        }
         for (Duel duel : new HashSet<>(duels.values())) {
             end(duel, null, "The server is shutting down. The duel was cancelled.");
         }
@@ -404,4 +515,4 @@ public final class DuelManager {
             }
         }
     }
-    }
+}
