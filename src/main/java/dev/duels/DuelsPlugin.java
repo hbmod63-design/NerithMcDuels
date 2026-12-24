@@ -27,16 +27,13 @@ public final class DuelsPlugin extends JavaPlugin {
         getCommand("duel").setTabCompleter(duelCommand);
 
         AdminCommands admin = new AdminCommands(this);
-        for (String name : new String[]{"duelnames", "duelback", "duelset", "itemdrop"}) {
+        for (String name : new String[]{"duelnames", "duelback", "duelset", "duelitemset", "duelrem", "itemdrop"}) {
             getCommand(name).setExecutor(admin);
             getCommand(name).setTabCompleter(admin);
         }
 
-        DuelMenuEditor menuEditor = new DuelMenuEditor(this);
-        getCommand("duelsgui").setExecutor(menuEditor);
-
         getServer().getPluginManager().registerEvents(new DuelMenu(this), this);
-        getServer().getPluginManager().registerEvents(menuEditor, this);
+        getServer().getPluginManager().registerEvents(new ArenaMenu(this), this);
         getServer().getPluginManager().registerEvents(new DuelListener(this), this);
         getServer().getPluginManager().registerEvents(new DropListener(this), this);
     }
