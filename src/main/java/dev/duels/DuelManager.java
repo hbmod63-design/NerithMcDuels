@@ -16,6 +16,7 @@ import org.bukkit.scheduler.BukkitTask;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -37,11 +38,12 @@ public final class DuelManager {
     private final Map<Integer, Arena> arenas = new TreeMap<>();
     private final Map<Integer, Integer> nextPoint = new HashMap<>(); // 0 = point A, 1 = point B
     private final Map<UUID, Duel> duels = new HashMap<>();
-    private final Map<UUID, Arena> waiting = new HashMap<>();
+    private final Set<UUID> queue = new LinkedHashSet<>();
     private final Map<UUID, Request> requests = new HashMap<>();
     private final Set<UUID> respawnBack = new HashSet<>();
     private final Set<UUID> collecting = new HashSet<>();
     private final List<Pending> pending = new ArrayList<>();
+    private boolean shuttingDown;
 
     public DuelManager(DuelsPlugin plugin) {
         this.plugin = plugin;
@@ -168,8 +170,9 @@ public final class DuelManager {
         return duels.get(id);
     }
 
+    /** Busy = in a duel or collecting loot. Players waiting in the queue are NOT busy (they can get requests). */
     public boolean isBusy(UUID id) {
-        return duels.containsKey(id) || waiting.containsKey(id) || collecting.contains(id);
+        return duels.containsKey(id) || collecting.contains(id);
     }
 
     public void markRespawnBack(UUID id) {
@@ -204,10 +207,6 @@ public final class DuelManager {
         }
         if (collecting.contains(player.getUniqueId())) {
             Msg.error(player, "Please wait until you finish collecting your loot.");
-            return false;
-        }
-        if (waiting.containsKey(player.getUniqueId())) {
-            Msg.error(player, "You are already in the queue. Use /duel leave to cancel.");
             return false;
         }
         if (!plugin.isInSpawn(player)) {
@@ -249,6 +248,10 @@ public final class DuelManager {
     }
 
     public void sendRequest(Player from, Player to, int minutes) {
+        if (from.equals(to)) {
+            Msg.error(from, "You cannot duel yourself.");
+            return;
+        }
         if (!checkAvailable(from)) {
             return;
         }
@@ -311,60 +314,75 @@ public final class DuelManager {
 
     // ------------------------------------------------------------------ queue
 
+    /** Joins the queue. The player stays where they are until an opponent is found. */
     public void queue(Player player) {
         if (!checkAvailable(player)) {
             return;
         }
-        int minutes = plugin.getConfig().getInt("queue-duration-minutes", 10);
-
-        for (Arena arena : new ArrayList<>(arenas.values())) {
-            if (arena.state != Arena.State.WAITING) {
-                continue;
-            }
-            Player other = arena.waiting == null ? null : Bukkit.getPlayer(arena.waiting);
-            if (other == null || !other.isOnline()) {
-                waiting.remove(arena.waiting);
-                arena.state = Arena.State.FREE;
-                arena.waiting = null;
-                continue;
-            }
-            startDuel(arena, other, player, minutes);
+        if (queue.contains(player.getUniqueId())) {
+            Msg.error(player, "You are already in the queue. Use /duel leave to cancel.");
             return;
         }
-
-        Arena arena = pickFree();
-        if (arena == null) {
-            Msg.error(player, "All arenas are busy right now.");
-            return;
-        }
-        arena.state = Arena.State.WAITING;
-        arena.waiting = player.getUniqueId();
-        waiting.put(player.getUniqueId(), arena);
-
-        Location spot = ThreadLocalRandom.current().nextBoolean() ? arena.a : arena.b;
-        player.teleport(spot.clone());
-        Msg.info(player, "You joined the queue. Waiting for an opponent... (/duel leave to cancel)");
+        queue.add(player.getUniqueId());
+        Msg.info(player, "You joined the queue. You will be teleported when an opponent is found. "
+                + "You can still receive duel requests. (/duel leave to cancel)");
+        tryMatch();
     }
 
-    public boolean leaveQueue(Player player, boolean teleport) {
-        Arena arena = waiting.remove(player.getUniqueId());
-        if (arena == null) {
-            return false;
-        }
-        arena.state = Arena.State.FREE;
-        arena.waiting = null;
-        if (teleport) {
-            teleportBack(player);
+    public boolean leaveQueue(Player player, boolean notify) {
+        boolean removed = queue.remove(player.getUniqueId());
+        if (removed && notify) {
             Msg.info(player, "You left the queue.");
         }
-        return true;
+        return removed;
+    }
+
+    private void cleanQueue() {
+        Iterator<UUID> it = queue.iterator();
+        while (it.hasNext()) {
+            UUID id = it.next();
+            Player player = Bukkit.getPlayer(id);
+            if (player == null || !player.isOnline() || player.isDead() || isBusy(id)) {
+                it.remove();
+                continue;
+            }
+            if (!plugin.isInSpawn(player)) {
+                it.remove();
+                Msg.error(player, "You were removed from the queue because you left the spawn region.");
+            }
+        }
+    }
+
+    /** Matches queued players two by two while free arenas are available. */
+    public void tryMatch() {
+        if (shuttingDown) {
+            return;
+        }
+        int minutes = plugin.getConfig().getInt("queue-duration-minutes", 10);
+        while (true) {
+            cleanQueue();
+            if (queue.size() < 2) {
+                return;
+            }
+            Arena arena = pickFree();
+            if (arena == null) {
+                return;
+            }
+            Iterator<UUID> it = queue.iterator();
+            Player one = Bukkit.getPlayer(it.next());
+            Player two = Bukkit.getPlayer(it.next());
+            if (one == null || two == null) {
+                return;
+            }
+            startDuel(arena, one, two, minutes);
+        }
     }
 
     // ------------------------------------------------------------------ duel lifecycle
 
     private void startDuel(Arena arena, Player one, Player two, int minutes) {
-        waiting.remove(one.getUniqueId());
-        waiting.remove(two.getUniqueId());
+        queue.remove(one.getUniqueId());
+        queue.remove(two.getUniqueId());
         requests.remove(one.getUniqueId());
         requests.remove(two.getUniqueId());
 
@@ -471,6 +489,8 @@ public final class DuelManager {
 
         if (collect) {
             startCollecting(duel.arena, winner, seconds);
+        } else {
+            tryMatch();
         }
     }
 
@@ -485,6 +505,7 @@ public final class DuelManager {
             if (player != null && player.isOnline() && !player.isDead() && !duels.containsKey(winner)) {
                 teleportBack(player);
             }
+            tryMatch();
         };
         BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, finish, seconds * 20L);
         pending.add(new Pending(winner, task, finish));
@@ -501,6 +522,7 @@ public final class DuelManager {
     }
 
     public void shutdown() {
+        shuttingDown = true;
         for (Pending p : new ArrayList<>(pending)) {
             p.task().cancel();
             p.action().run();
@@ -508,11 +530,6 @@ public final class DuelManager {
         for (Duel duel : new HashSet<>(duels.values())) {
             end(duel, null, "The server is shutting down. The duel was cancelled.");
         }
-        for (UUID id : new ArrayList<>(waiting.keySet())) {
-            Player player = Bukkit.getPlayer(id);
-            if (player != null) {
-                leaveQueue(player, true);
-            }
-        }
+        queue.clear();
     }
 }
