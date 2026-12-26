@@ -50,9 +50,9 @@ public final class DuelMenu implements Listener {
                 Component.text("Duel Menu", NamedTextColor.DARK_GREEN));
         holder.inventory = inventory;
 
-        // 7 green glass panes in the top-middle (slots 1-7), renamed with /duelnames
+        // 7 panes in the top-middle (slots 1-7). Item: /duelmenu pane, name: /duelnames
         for (int i = 1; i <= 7; i++) {
-            ItemStack pane = new ItemStack(Material.LIME_STAINED_GLASS_PANE);
+            ItemStack pane = new ItemStack(plugin.getPaneMaterial(i));
             ItemMeta meta = pane.getItemMeta();
             meta.displayName(LegacyComponentSerializer.legacyAmpersand()
                     .deserialize(plugin.getGlassName(i))
@@ -61,15 +61,15 @@ public final class DuelMenu implements Listener {
             inventory.setItem(i, pane);
         }
 
-        inventory.setItem(SLOT_5, timeItem(5));
-        inventory.setItem(SLOT_10, timeItem(10));
-        inventory.setItem(SLOT_15, timeItem(15));
+        inventory.setItem(SLOT_5, timeItem(plugin, 5));
+        inventory.setItem(SLOT_10, timeItem(plugin, 10));
+        inventory.setItem(SLOT_15, timeItem(plugin, 15));
 
         player.openInventory(inventory);
     }
 
-    private static ItemStack timeItem(int minutes) {
-        ItemStack item = new ItemStack(Material.CLOCK);
+    private static ItemStack timeItem(DuelsPlugin plugin, int minutes) {
+        ItemStack item = new ItemStack(plugin.getTimeMaterial(minutes));
         ItemMeta meta = item.getItemMeta();
         meta.displayName(Component.text(minutes + " Minutes", NamedTextColor.YELLOW)
                 .decoration(TextDecoration.ITALIC, false));
