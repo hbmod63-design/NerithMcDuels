@@ -1,5 +1,6 @@
 package dev.duels;
 
+import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -27,7 +28,7 @@ public final class DuelsPlugin extends JavaPlugin {
         getCommand("duel").setTabCompleter(duelCommand);
 
         AdminCommands admin = new AdminCommands(this);
-        for (String name : new String[]{"duelnames", "duelback", "duelset", "duelitemset", "duelrem", "itemdrop"}) {
+        for (String name : new String[]{"duelnames", "duelmenu", "duelback", "duelset", "duelitemset", "duelrem", "itemdrop"}) {
             getCommand(name).setExecutor(admin);
             getCommand(name).setTabCompleter(admin);
         }
@@ -61,6 +62,26 @@ public final class DuelsPlugin extends JavaPlugin {
 
     public String getGlassName(int slot) {
         return getConfig().getString("glass-names." + slot, "&aSlot " + slot);
+    }
+
+    public Material getPaneMaterial(int slot) {
+        return readMaterial("menu.panes." + slot, Material.LIME_STAINED_GLASS_PANE);
+    }
+
+    public Material getTimeMaterial(int minutes) {
+        return readMaterial("menu.time." + minutes, Material.CLOCK);
+    }
+
+    private Material readMaterial(String path, Material fallback) {
+        String value = getConfig().getString(path);
+        if (value == null) {
+            return fallback;
+        }
+        Material material = Material.matchMaterial(value);
+        if (material == null || material.isAir() || !material.isItem()) {
+            return fallback;
+        }
+        return material;
     }
 
     public boolean isInSpawn(Player player) {
