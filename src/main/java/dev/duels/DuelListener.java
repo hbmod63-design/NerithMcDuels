@@ -81,9 +81,8 @@ public final class DuelListener implements Listener {
             return;
         }
 
-        if (manager.leaveQueue(player, false)) {
-            manager.markRespawnBack(id);
-        }
+        // Dying while queued just removes the player from the queue (they were never moved).
+        manager.leaveQueue(player, false);
     }
 
     @EventHandler
@@ -104,7 +103,7 @@ public final class DuelListener implements Listener {
             // end() teleports both players back and gives the win to the opponent.
             manager.end(duel, duel.other(id), null);
         } else {
-            manager.leaveQueue(player, true);
+            manager.leaveQueue(player, false);
             manager.finishCollecting(id);
         }
         manager.clearRequests(id);
